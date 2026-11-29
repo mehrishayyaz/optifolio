@@ -1,0 +1,8 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+.vscode/
+test_api.py
+stitch_export/
+stitch_optifolio_portfolio_optimizer/
