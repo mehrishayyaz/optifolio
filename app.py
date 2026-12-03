@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
+import requests
 
 from pathlib import Path
 from datetime import datetime
@@ -26,11 +27,76 @@ DATA_DIR = BASE_DIR / "data"
 
 
 # =========================================================
-# 2. LIGHT THEME CSS
+# 2. PREMIUM DARK THEME CSS
 # =========================================================
 
 st.markdown("""
 <style>
+
+.page-hero {
+    background: linear-gradient(115deg, rgba(22,43,75,.96), rgba(12,26,47,.92));
+    border: 1px solid rgba(105,153,220,.22);
+    border-radius: 18px;
+    padding: 28px 30px;
+    margin: 4px 0 22px 0;
+}
+.eyebrow {
+    color: #65D6C5;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+}
+.hero-title {
+    color: #F4F8FF;
+    font-size: clamp(27px, 4vw, 39px);
+    line-height: 1.12;
+    font-weight: 800;
+    letter-spacing: -1.2px;
+}
+.hero-subtitle {
+    color: #A9BAD2;
+    font-size: 14px;
+    line-height: 1.65;
+    max-width: 760px;
+    margin-top: 12px;
+}
+.profit-hero {
+    background: linear-gradient(120deg, rgba(12,47,60,.98), rgba(14,35,57,.98));
+    border: 1px solid rgba(20,184,166,.34);
+    border-radius: 18px;
+    padding: 24px 26px;
+    margin: 8px 0 22px 0;
+}
+.profit-value {
+    color: #5EEAD4;
+    font-size: clamp(30px, 4vw, 44px);
+    font-weight: 850;
+    letter-spacing: -1px;
+    margin: 7px 0;
+}
+.profit-description {
+    color: #B7C8D8;
+    font-size: 13px;
+    line-height: 1.55;
+}
+.profit-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+    border-top: 1px solid rgba(148,163,184,.2);
+    margin-top: 20px;
+    padding-top: 15px;
+    color: #8FA6C1;
+    font-size: 11px;
+}
+.profit-footer b {
+    display: inline-block;
+    color: #F1F5F9;
+    font-size: 14px;
+    margin-top: 5px;
+}
+
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
 :root {
@@ -237,6 +303,171 @@ hr { border-color: rgba(148,163,184,.15); }
 }
 [data-testid="stRadio"] p { color: #91A4C2; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
 footer { visibility: hidden; }
+
+
+/* =========================================================
+   OPTIFOLIO PREMIUM DARK UI POLISH
+   ========================================================= */
+.stApp {
+    background:
+        radial-gradient(ellipse at 8% 0%, rgba(59,130,246,.19), transparent 32%),
+        radial-gradient(ellipse at 96% 4%, rgba(20,184,166,.13), transparent 29%),
+        linear-gradient(145deg, #070D19 0%, #0A1425 48%, #08111F 100%);
+}
+.block-container {
+    padding-top: 2.25rem;
+    padding-bottom: 3rem;
+    max-width: 1680px;
+}
+[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #0D192C 0%, #091322 100%);
+    border-right: 1px solid rgba(96,165,250,.18);
+    box-shadow: 12px 0 35px rgba(0,0,0,.12);
+}
+[data-testid="stSidebar"] > div:first-child { padding-top: 1.1rem; }
+[data-testid="stSidebar"] [data-testid="stRadio"] > div {
+    gap: 5px;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {
+    border: 1px solid transparent;
+    border-radius: 11px;
+    padding: 9px 11px;
+    transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover {
+    background: rgba(59,130,246,.13);
+    border-color: rgba(96,165,250,.18);
+    transform: translateX(2px);
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {
+    background: linear-gradient(100deg, rgba(37,99,235,.24), rgba(13,148,136,.16));
+    border-color: rgba(96,165,250,.30);
+}
+.app-header {
+    position: relative;
+    padding: 18px 22px 17px;
+    margin: 0 0 18px;
+    border: 1px solid rgba(96,165,250,.19);
+    border-radius: 18px;
+    background: linear-gradient(115deg, rgba(17,34,58,.92), rgba(13,29,48,.82));
+    box-shadow: 0 16px 42px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.035);
+    overflow: hidden;
+}
+.app-header:after {
+    content: "";
+    position: absolute;
+    right: -70px;
+    top: -125px;
+    width: 270px;
+    height: 270px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(20,184,166,.16), transparent 68%);
+    pointer-events: none;
+}
+.brand-kicker { color: #67DCCB; letter-spacing: 2.3px; }
+.main-title { font-size: clamp(26px, 2.5vw, 36px); letter-spacing: -1.15px; }
+.subtitle { max-width: 850px; line-height: 1.7; }
+.section-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 19px;
+    margin-top: 24px;
+}
+.section-title:before {
+    content: "";
+    display: inline-block;
+    width: 4px;
+    height: 19px;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #3B82F6, #2DD4BF);
+}
+.metric-card, .info-card, .stock-quote-card {
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.metric-card:hover, .info-card:hover, .stock-quote-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(45,212,191,.38);
+    box-shadow: 0 18px 38px rgba(0,0,0,.24);
+}
+.metric-card {
+    background: linear-gradient(145deg, rgba(25,45,73,.98), rgba(13,26,45,.99));
+    border-color: rgba(96,165,250,.24);
+    box-shadow: 0 14px 32px rgba(0,0,0,.19), inset 0 1px 0 rgba(255,255,255,.035);
+}
+.metric-card:before { height: 3px; }
+.stock-quote-card {
+    background: linear-gradient(145deg, rgba(22,41,67,.98), rgba(12,25,43,.99));
+    border-color: rgba(96,165,250,.20);
+    box-shadow: 0 10px 26px rgba(0,0,0,.15);
+}
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: linear-gradient(145deg, rgba(19,35,58,.76), rgba(13,25,43,.78));
+    border-color: rgba(96,165,250,.17) !important;
+    border-radius: 15px !important;
+}
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    gap: 7px;
+    border-bottom: 1px solid rgba(148,163,184,.16);
+}
+[data-testid="stTabs"] button[role="tab"] {
+    border-radius: 10px 10px 0 0;
+    padding: 10px 15px;
+    color: #9DB0CC;
+    transition: background .18s ease, color .18s ease;
+}
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+    color: #EAF3FF;
+    background: linear-gradient(180deg, rgba(59,130,246,.19), rgba(20,184,166,.07));
+    border-bottom: 2px solid #2DD4BF;
+}
+.stButton button, [data-testid="stDownloadButton"] button {
+    min-height: 42px;
+    background: linear-gradient(105deg, #2563EB 0%, #0F9F91 100%);
+    border: 1px solid rgba(125,211,252,.22);
+    border-radius: 11px;
+    box-shadow: 0 7px 18px rgba(37,99,235,.17);
+    transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
+}
+.stButton button:hover, [data-testid="stDownloadButton"] button:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+    box-shadow: 0 10px 24px rgba(20,184,166,.19);
+    border-color: rgba(125,211,252,.38);
+}
+[data-testid="stTextInput"] input,
+[data-testid="stNumberInput"] input,
+[data-testid="stDateInput"] input,
+[data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+    background: #13243B;
+    border-color: rgba(148,163,184,.24);
+    border-radius: 10px;
+}
+[data-testid="stExpander"] {
+    border: 1px solid rgba(148,163,184,.17);
+    border-radius: 12px;
+    background: rgba(16,30,50,.56);
+}
+[data-testid="stExpander"] summary:hover { color: #67DCCB; }
+[data-testid="stDataFrame"], [data-testid="stTable"] {
+    border: 1px solid rgba(96,165,250,.20);
+    border-radius: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,.12);
+}
+[data-testid="stAlert"] { box-shadow: 0 8px 22px rgba(0,0,0,.10); }
+[data-testid="stMetric"] {
+    background: linear-gradient(145deg, rgba(23,42,68,.98), rgba(13,26,44,.98));
+    border-color: rgba(96,165,250,.20);
+    border-radius: 14px;
+}
+hr { border-color: rgba(96,165,250,.15) !important; }
+@media (max-width: 900px) {
+    .block-container { padding-top: 1.2rem; }
+    .app-header { padding: 16px; }
+    .metric-value { font-size: 23px; }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -355,6 +586,44 @@ def empty_message(message):
     st.info(message)
 
 
+def show_math_explanation(title, concepts, axes, point_meaning, formula, interpretation):
+    """Display the mathematical logic behind a visualization."""
+    with st.expander(f"📐 Mathematical logic: {title}", expanded=False):
+        st.markdown(f"**Mathematical concepts:** {concepts}")
+        st.markdown(f"**Axes / dimensions:** {axes}")
+        st.markdown(f"**What each point, cell, bar or slice represents:** {point_meaning}")
+        st.markdown("**Formula used:**")
+        st.latex(formula)
+        st.markdown(f"**Interpretation:** {interpretation}")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_exchange_rates():
+    """
+    Rates are quoted as units of each currency per 1 USD.
+    """
+    response = requests.get(
+        "https://open.er-api.com/v6/latest/USD",
+        timeout=12
+    )
+    response.raise_for_status()
+    payload = response.json()
+
+    if payload.get("result") != "success" or not payload.get("rates"):
+        raise ValueError("Exchange-rate service did not return valid rates.")
+
+    return {
+        "rates": payload["rates"],
+        "updated": payload.get("time_last_update_utc", "Timestamp unavailable")
+    }
+
+
+def money(value, currency):
+    if pd.isna(value):
+        return "N/A"
+    return f"{currency} {value:,.2f}"
+
+
 # =========================================================
 # 5. PREPARE DATA
 # =========================================================
@@ -411,7 +680,8 @@ with st.sidebar:
             "Executive Overview",
             "Asset Risk Analysis",
             "Portfolio Setup",
-            "Optimization Results"
+            "Optimization Results",
+            "Investment & Profit Planner"
         ],
         label_visibility="visible"
     )
@@ -693,7 +963,6 @@ if page == "Executive Overview":
             fig,
             use_container_width=True
         )
-
     else:
 
         empty_message("Historical performance data not found.")
@@ -840,7 +1109,6 @@ elif page == "Asset Risk Analysis":
                 hovermode="x unified"
             )
             st.plotly_chart(selected_fig, use_container_width=True)
-
     st.markdown("---")
 
     # Stock summary
@@ -919,7 +1187,6 @@ elif page == "Asset Risk Analysis":
                 fig,
                 use_container_width=True
             )
-
         else:
 
             empty_message("Return or volatility column not found.")
@@ -957,7 +1224,6 @@ elif page == "Asset Risk Analysis":
             fig,
             use_container_width=True
         )
-
     else:
 
         empty_message("Correlation matrix not found.")
@@ -992,7 +1258,6 @@ elif page == "Asset Risk Analysis":
             fig,
             use_container_width=True
         )
-
     else:
 
         empty_message("Covariance matrix not found.")
@@ -1010,13 +1275,13 @@ elif page == "Asset Risk Analysis":
         st.markdown("**Expected Portfolio Return**")
 
         st.latex(
-            r"E(R_p)=\\sum_{i=1}^{n}w_iE(R_i)"
+            r"E(R_p)=\sum_{i=1}^{n}w_iE(R_i)"
         )
 
         st.markdown("**Portfolio Variance**")
 
         st.latex(
-            r"\\sigma_p^2=w^T\\Sigma w"
+            r"\sigma_p^2=w^T\Sigma w"
         )
 
     with col2:
@@ -1024,13 +1289,13 @@ elif page == "Asset Risk Analysis":
         st.markdown("**Portfolio Volatility**")
 
         st.latex(
-            r"\\sigma_p=\\sqrt{w^T\\Sigma w}"
+            r"\sigma_p=\sqrt{w^T\Sigma w}"
         )
 
         st.markdown("**Correlation**")
 
         st.latex(
-            r"\\rho_{ij}=\\frac{Cov(R_i,R_j)}{\\sigma_i\\sigma_j}"
+            r"\rho_{ij}=\frac{Cov(R_i,R_j)}{\sigma_i\sigma_j}"
         )
 
 
@@ -1256,7 +1521,6 @@ elif page == "Optimization Results":
                 fig,
                 use_container_width=True
             )
-
     else:
 
         empty_message("Portfolio comparison data not found.")
@@ -1306,7 +1570,6 @@ elif page == "Optimization Results":
                 fig,
                 use_container_width=True
             )
-
     else:
 
         empty_message("Portfolio allocation data not found.")
@@ -1390,7 +1653,6 @@ elif page == "Optimization Results":
                     fig,
                     use_container_width=True
                 )
-
             else:
 
                 st.dataframe(frontier)
@@ -1416,13 +1678,13 @@ elif page == "Optimization Results":
         st.markdown("**Maximum Sharpe Ratio**")
 
         st.latex(
-            r"\\max_w\\frac{E(R_p)-R_f}{\\sigma_p}"
+            r"\max_w\frac{E(R_p)-R_f}{\sigma_p}"
         )
 
         st.markdown("**Minimum Volatility**")
 
         st.latex(
-            r"\\min_w\\sqrt{w^T\\Sigma w}"
+            r"\min_w\sqrt{w^T\Sigma w}"
         )
 
     with col2:
@@ -1430,13 +1692,13 @@ elif page == "Optimization Results":
         st.markdown("**Weight Constraint**")
 
         st.latex(
-            r"\\sum_{i=1}^{n}w_i=1"
+            r"\sum_{i=1}^{n}w_i=1"
         )
 
         st.markdown("**Long-only Constraint**")
 
         st.latex(
-            r"0\\leq w_i\\leq 1"
+            r"0\leq w_i\leq 1"
         )
 
     st.caption(
@@ -1447,7 +1709,333 @@ elif page == "Optimization Results":
 
 
 # =========================================================
-# 12. FOOTER
+# 12. INVESTMENT & PROFIT PLANNER
+# =========================================================
+
+elif page == "Investment & Profit Planner":
+
+    st.markdown(
+        """
+        <div class="page-hero">
+            <div class="eyebrow">INVESTOR WORKSPACE</div>
+            <div class="hero-title">Turn your investment budget<br>into a strategy.</div>
+            <div class="hero-subtitle">
+                Build an allocation plan, estimate fractional shares and explore
+                potential one-year outcomes using OptiFolio's portfolio models.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.info(
+        "Planning estimates only — historical returns and scenario assumptions "
+        "do not guarantee future performance. Prices are based on the latest "
+        "available quote snapshot stored in the project."
+    )
+
+    # Currency rates: API returns units of selected currency per 1 USD.
+    fx_data = None
+    fx_error = None
+    with st.spinner("Preparing currency options..."):
+        try:
+            fx_data = get_exchange_rates()
+        except Exception as exc:
+            fx_error = str(exc)
+
+    if fx_data:
+        fx_rates = fx_data["rates"]
+        supported_currencies = sorted(
+            currency for currency, rate in fx_rates.items()
+            if isinstance(rate, (int, float)) and rate > 0
+        )
+        st.caption(
+            f"Exchange-rate reference: {fx_data['updated']} · "
+            "Rates are cached for approximately one hour."
+        )
+    else:
+        fx_rates = {"USD": 1.0}
+        supported_currencies = ["USD"]
+        st.warning("Currency service unavailable; USD is available as a fallback.")
+
+    if comparison.empty or allocations.empty:
+        st.error("Portfolio comparison or allocation data is missing. Run portfolio.py first.")
+    else:
+        return_col = find_column(
+            comparison, ["Expected Return", "expected_return", "Annual Return"]
+        )
+        volatility_col = find_column(
+            comparison, ["Volatility", "annual_volatility", "Annual Volatility"]
+        )
+        price_col = find_column(quotes, ["price", "close"])
+        symbol_col = find_column(quotes, ["symbol", "ticker"])
+
+        comparison_names = comparison.index.astype(str).tolist()
+        strategies = [
+            str(name) for name in allocations.columns
+            if str(name) in comparison_names
+        ] or [str(name) for name in allocations.columns]
+
+        st.markdown("### 01 / Define your investment")
+        with st.container(border=True):
+            input_a, input_b, input_c = st.columns([1.25, 1, 1.15])
+            with input_a:
+                budget = st.number_input(
+                    "How much do you want to invest?",
+                    min_value=0.01,
+                    value=10000.0,
+                    step=500.0,
+                    format="%.2f",
+                    help="Enter your total investment budget."
+                )
+            with input_b:
+                currency = st.selectbox(
+                    "Investment currency",
+                    supported_currencies,
+                    index=supported_currencies.index("USD")
+                    if "USD" in supported_currencies else 0
+                )
+            with input_c:
+                strategy = st.selectbox(
+                    "Choose portfolio strategy",
+                    strategies,
+                    index=strategies.index("Maximum Sharpe")
+                    if "Maximum Sharpe" in strategies else 0
+                )
+
+            st.caption(
+                "Your selected strategy determines how the investment budget "
+                "is distributed across the five stocks."
+            )
+
+        fx_per_usd = float(fx_rates.get(currency, 1.0))
+        budget_usd = float(budget) / fx_per_usd
+
+        strategy_idx = next(
+            (idx for idx in comparison.index if str(idx) == strategy), None
+        )
+        if strategy_idx is None:
+            st.error("Selected strategy could not be matched to optimizer results.")
+            st.stop()
+
+        strategy_row = comparison.loc[strategy_idx]
+        expected_return = (
+            float(strategy_row[return_col])
+            if return_col and pd.notna(strategy_row[return_col]) else np.nan
+        )
+        annual_volatility = (
+            float(strategy_row[volatility_col])
+            if volatility_col and pd.notna(strategy_row[volatility_col]) else np.nan
+        )
+
+        raw_weights = pd.to_numeric(
+            allocations[strategy], errors="coerce"
+        ).fillna(0).clip(lower=0)
+        weight_total = float(raw_weights.sum())
+        if weight_total <= 0:
+            st.error("No valid allocation weights are available for this strategy.")
+            st.stop()
+        weights = raw_weights / weight_total
+
+        price_lookup = {}
+        if not quotes.empty and symbol_col and price_col:
+            for _, row in quotes.iterrows():
+                symbol_name = str(row[symbol_col]).upper()
+                price_value = pd.to_numeric(row[price_col], errors="coerce")
+                if pd.notna(price_value) and float(price_value) > 0:
+                    price_lookup[symbol_name] = float(price_value)
+
+        rows = []
+        unavailable_prices = []
+        for ticker, weight in weights.items():
+            weight = float(weight)
+            if weight <= 0:
+                continue
+            ticker = str(ticker)
+            allocation_usd = budget_usd * weight
+            stock_price = price_lookup.get(ticker.upper())
+            shares = allocation_usd / stock_price if stock_price else np.nan
+            if not stock_price:
+                unavailable_prices.append(ticker)
+            rows.append({
+                "Stock": ticker,
+                "Portfolio Weight": weight,
+                "Investment": budget * weight,
+                "USD Allocation": allocation_usd,
+                "Latest Available Price (USD)": stock_price,
+                "Estimated Fractional Shares": shares
+            })
+
+        allocation_df = pd.DataFrame(rows)
+
+        st.markdown("### 02 / Your investment blueprint")
+        k1, k2, k3 = st.columns(3)
+        with k1:
+            show_metric("TOTAL BUDGET", money(budget, currency), f"USD {budget_usd:,.2f} equivalent")
+        with k2:
+            show_metric("EXPECTED ANNUAL RETURN", format_percent(expected_return), strategy)
+        with k3:
+            show_metric("ANNUALIZED RISK", format_percent(annual_volatility), "Historical volatility")
+
+        if not allocation_df.empty:
+            table = allocation_df.copy()
+            table["Portfolio Weight"] = table["Portfolio Weight"].map(lambda x: f"{x:.2%}")
+            table["Investment"] = table["Investment"].map(lambda x: money(x, currency))
+            table["USD Allocation"] = table["USD Allocation"].map(lambda x: money(x, "USD"))
+            table["Latest Available Price (USD)"] = table[
+                "Latest Available Price (USD)"
+            ].map(lambda x: money(x, "USD") if pd.notna(x) else "Unavailable")
+            table["Estimated Fractional Shares"] = table[
+                "Estimated Fractional Shares"
+            ].map(lambda x: f"{x:,.6f}" if pd.notna(x) else "Unavailable")
+
+            st.dataframe(table, use_container_width=True, hide_index=True)
+
+            if unavailable_prices:
+                st.warning(
+                    "No stored quote was found for: " + ", ".join(unavailable_prices)
+                    + ". Share quantities are unavailable for these stocks."
+                )
+
+            st.caption(
+                "Share quantities are estimates based on stored USD quote snapshots. "
+                "Broker fractional-share support, order minimums, fees, taxes and "
+                "slippage may change the actual purchase."
+            )
+
+            with st.expander("How is the share quantity calculated?"):
+                st.latex(r"Allocation_i = Investment\ Budget \times Weight_i")
+                st.latex(r"Fractional\ Shares_i = \frac{Allocation_i}{Latest\ Price_i}")
+                st.write(
+                    "OptiFolio converts the selected-currency budget into USD, "
+                    "applies the optimizer's portfolio weights, then divides each "
+                    "stock's USD allocation by its latest available USD price."
+                )
+
+        st.markdown("### 03 / Explore your profit outlook")
+        if pd.isna(expected_return) or pd.isna(annual_volatility):
+            st.warning("Expected return or volatility is missing; profit estimates cannot be calculated.")
+        else:
+            # Method 1: historical expected-return estimate.
+            historical_profit_usd = budget_usd * expected_return
+            historical_ending_usd = budget_usd + historical_profit_usd
+
+            # Method 2: volatility-based illustrative scenarios.
+            scenario_definitions = [
+                ("Conservative", expected_return - annual_volatility),
+                ("Base case", expected_return),
+                ("Optimistic", expected_return + annual_volatility)
+            ]
+            scenario_rows = []
+            for label, assumed_return in scenario_definitions:
+                profit = budget_usd * assumed_return * fx_per_usd
+                ending = budget_usd * (1 + assumed_return) * fx_per_usd
+                scenario_rows.append({
+                    "Scenario": label,
+                    "Assumed Return": assumed_return,
+                    "Estimated Profit": profit,
+                    "Estimated Ending Value": ending
+                })
+            scenario_df = pd.DataFrame(scenario_rows)
+
+            # Main result hero.
+            st.markdown(
+                f"""
+                <div class="profit-hero">
+                    <div class="eyebrow">HISTORICAL EXPECTED-PROFIT ESTIMATE · 1 YEAR</div>
+                    <div class="profit-value">{money(historical_profit_usd * fx_per_usd, currency)}</div>
+                    <div class="profit-description">
+                        Estimated profit using the selected portfolio's historical
+                        annualized expected return of {expected_return:.2%}.
+                    </div>
+                    <div class="profit-footer">
+                        <span>Starting budget<br><b>{money(budget, currency)}</b></span>
+                        <span>Estimated ending value<br><b>{money(historical_ending_usd * fx_per_usd, currency)}</b></span>
+                        <span>Strategy<br><b>{strategy}</b></span>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+            st.markdown("#### Scenario analysis")
+            st.caption(
+                "A second method shifts the expected annual return by one annualized "
+                "volatility to illustrate a lower, base and higher outcome."
+            )
+
+            scols = st.columns(3)
+            for col, (_, scenario) in zip(scols, scenario_df.iterrows()):
+                return_value = float(scenario["Assumed Return"])
+                profit_value = float(scenario["Estimated Profit"])
+                with col:
+                    with st.container(border=True):
+                        st.markdown(f"**{scenario['Scenario']}**")
+                        st.metric(
+                            "Estimated profit",
+                            money(profit_value, currency),
+                            delta=f"{return_value:.2%} assumed return"
+                        )
+                        st.caption(
+                            f"Ending value: {money(float(scenario['Estimated Ending Value']), currency)}"
+                        )
+
+            chart = go.Figure()
+            chart.add_trace(go.Bar(
+                x=scenario_df["Scenario"],
+                y=scenario_df["Estimated Ending Value"],
+                name="Estimated ending value",
+                marker_color=["#D6A34A", "#14B8A6", "#3B82F6"],
+                text=[money(v, currency) for v in scenario_df["Estimated Ending Value"]],
+                textposition="outside"
+            ))
+            chart.add_hline(
+                y=budget,
+                line_dash="dot",
+                line_color="#94A3B8",
+                annotation_text="Initial budget",
+                annotation_position="bottom right"
+            )
+            chart.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="#DCE7F8", family="Inter"),
+                height=390,
+                yaxis_title=f"Estimated ending value ({currency})",
+                xaxis_title="Illustrative market scenario",
+                margin=dict(l=12, r=12, t=35, b=12),
+                showlegend=False
+            )
+            st.plotly_chart(chart, use_container_width=True)
+
+            with st.expander("Understand the two estimation methods"):
+                st.markdown("**Method 1 — Historical expected-return estimate**")
+                st.latex(r"Expected\ Profit = Investment \times Expected\ Return")
+                st.markdown(
+                    "Uses the selected strategy's annualized expected return "
+                    "calculated from historical stock returns."
+                )
+                st.markdown("**Method 2 — Volatility-based scenarios**")
+                st.latex(
+                    r"r_{low}=\mu_p-\sigma_p,\quad r_{base}=\mu_p,\quad r_{high}=\mu_p+\sigma_p"
+                )
+                st.latex(r"Scenario\ Profit = Investment \times Scenario\ Return")
+                st.markdown(
+                    "These are illustrative one-volatility-step scenarios, not "
+                    "confidence intervals or guaranteed best/worst outcomes."
+                )
+
+        st.caption(
+            "All estimates exclude transaction costs, taxes, slippage and dividends "
+            "unless reflected in the underlying adjusted historical data. "
+            "A negative estimated profit is possible."
+        )
+
+
+
+# =========================================================
+# 13. FOOTER
 # =========================================================
 
 st.markdown("---")
