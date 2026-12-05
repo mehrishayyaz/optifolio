@@ -1,344 +1,450 @@
 
+import argparse
 import os
 import time
 from pathlib import Path
-from datetime import date
 
-import requests
 import pandas as pd
+import requests
 from dotenv import load_dotenv
+from psx_provider import DEFAULT_PSX_STOCKS, fetch_psx_history, fetch_psx_quotes, get_psx_symbols
 
 
-# ----------------------------------
-# 1. CONFIGURATION
-# ----------------------------------
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent
+DATA_FOLDER = BASE_DIR / "data"
+PSX_DATA_FOLDER = DATA_FOLDER / "psx"
+
+DATA_FOLDER.mkdir(parents=True, exist_ok=True)
+PSX_DATA_FOLDER.mkdir(parents=True, exist_ok=True)
+
+load_dotenv(BASE_DIR / ".env")
 
 API_KEY = os.getenv("TWELVE_DATA_API_KEY")
-
 BASE_URL = "https://api.twelvedata.com"
 
-STOCKS = [
-    "AAPL",
-    "MSFT",
-    "NVDA",
-    "AMZN",
-    "GOOGL"
-]
+US_STOCKS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
 
 HISTORY_YEARS = 30
-
 MAX_RECORDS = 5000
-
-# Basic plan has a limited per-minute request quota.
 REQUEST_DELAY = 8.1
 
-DATA_FOLDER = Path("data")
-DATA_FOLDER.mkdir(exist_ok=True)
 
-
-# ----------------------------------
-# 2. API REQUEST FUNCTION
-# ----------------------------------
+# --------------------------------------------------
+# TWELVE DATA REQUEST
+# --------------------------------------------------
 
 def make_request(endpoint, params):
+    """Send a request to Twelve Data."""
 
     if not API_KEY:
         raise ValueError(
-            "API key not found. Check your .env file."
+            "TWELVE_DATA_API_KEY is missing from your .env file."
         )
 
+    params = params.copy()
     params["apikey"] = API_KEY
 
-    url = f"{BASE_URL}/{endpoint}"
-
     response = requests.get(
-        url,
+        f"{BASE_URL}/{endpoint}",
         params=params,
-        timeout=60
+        timeout=30
     )
 
     response.raise_for_status()
 
-    result = response.json()
+    data = response.json()
 
-    if result.get("status") == "error":
-        raise ValueError(
-            result.get("message", "Unknown API error")
+    if "status" in data and data["status"] == "error":
+        raise RuntimeError(
+            data.get("message", "Twelve Data API error.")
         )
 
-    if "code" in result and "values" not in result:
-        raise ValueError(
-            result.get("message", "API request failed")
+    if "code" in data and "message" in data:
+        raise RuntimeError(
+            f"Twelve Data error {data['code']}: {data['message']}"
         )
 
-    return result
+    return data
 
 
-# ----------------------------------
-# 3. FETCH HISTORICAL DATA
-# ----------------------------------
+# --------------------------------------------------
+# US HISTORICAL DATA
+# --------------------------------------------------
 
 def fetch_historical_data(
     symbol,
     years=HISTORY_YEARS
 ):
+    """Download historical US daily prices."""
 
-    print(f"\nFetching {years} years of {symbol} history...")
+    symbol = symbol.upper()
 
-    start_date = (
-        pd.Timestamp.today().normalize()
-        - pd.DateOffset(years=years)
-    ).date()
+    print(f"\nFetching US history: {symbol}")
 
-    end_date = date.today()
+    all_data = []
+    end_date = None
 
-    all_records = []
-
-    current_end_date = end_date
-
-    while current_end_date >= start_date:
+    for page in range(10):
 
         params = {
             "symbol": symbol,
             "interval": "1day",
             "outputsize": MAX_RECORDS,
-            "end_date": current_end_date.isoformat(),
+            "order": "ASC",
             "adjust": "all"
         }
 
-        result = make_request("time_series", params)
+        if end_date:
+            params["end_date"] = end_date
 
-        values = result.get("values", [])
+        data = make_request(
+            "time_series",
+            params
+        )
+
+        values = data.get("values", [])
 
         if not values:
             break
 
-        all_records.extend(values)
+        page_df = pd.DataFrame(values)
 
-        batch = pd.DataFrame(values)
-
-        batch["datetime"] = pd.to_datetime(
-            batch["datetime"]
-        )
-
-        earliest_date = batch["datetime"].min().date()
-
-        print(
-            f"Retrieved {len(values)} records. "
-            f"Oldest date in batch: {earliest_date}"
-        )
-
-        # Stop when the requested history is covered.
-        if earliest_date <= start_date:
+        if page_df.empty:
             break
 
-        # Stop if the provider returned fewer records.
+        all_data.append(page_df)
+
+        oldest_date = pd.to_datetime(
+            page_df["datetime"]
+        ).min()
+
+        end_date = (
+            oldest_date - pd.Timedelta(days=1)
+        ).strftime("%Y-%m-%d")
+
+        earliest_allowed = (
+            pd.Timestamp.today()
+            - pd.DateOffset(years=years)
+        )
+
+        if oldest_date <= earliest_allowed:
+            break
+
         if len(values) < MAX_RECORDS:
             break
 
-        # Continue from the day before the oldest record.
-        current_end_date = (
-            earliest_date - pd.Timedelta(days=1)
-        )
-
         time.sleep(REQUEST_DELAY)
 
-    if not all_records:
-        raise ValueError(
-            f"No historical data returned for {symbol}"
+    if not all_data:
+        raise RuntimeError(
+            f"No historical data returned for {symbol}."
         )
 
-    df = pd.DataFrame(all_records)
+    df = pd.concat(
+        all_data,
+        ignore_index=True
+    )
 
-    # Convert dates and prices.
-    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["datetime"] = pd.to_datetime(
+        df["datetime"],
+        errors="coerce"
+    )
 
-    numeric_columns = [
-        "open",
-        "high",
-        "low",
-        "close",
-        "volume"
-    ]
+    df = df.dropna(
+        subset=["datetime", "close"]
+    )
 
-    for column in numeric_columns:
-        if column in df.columns:
-            df[column] = pd.to_numeric(
-                df[column],
-                errors="coerce"
-            )
+    df["close"] = pd.to_numeric(
+        df["close"],
+        errors="coerce"
+    )
 
-    # Keep only the requested period.
-    df = df[
-        df["datetime"] >= pd.Timestamp(start_date)
-    ]
+    df = df.dropna(
+        subset=["close"]
+    )
 
-    # Remove duplicates and sort.
     df = df.drop_duplicates(
-        subset="datetime"
+        subset=["datetime"],
+        keep="last"
     )
 
     df = df.sort_values("datetime")
 
-    df = df.set_index("datetime")
+    earliest_allowed = (
+        pd.Timestamp.today()
+        - pd.DateOffset(years=years)
+    )
 
-    # Save historical data.
-    file_path = DATA_FOLDER / f"historical_{symbol}.csv"
+    df = df[
+        df["datetime"] >= earliest_allowed
+    ]
 
-    df.to_csv(file_path)
+    output_path = (
+        DATA_FOLDER / f"historical_{symbol}.csv"
+    )
 
-    print(f"\n{symbol} history saved successfully!")
-    print("First date:", df.index.min().date())
-    print("Last date:", df.index.max().date())
-    print("Total records:", len(df))
-    print("Saved at:", file_path)
+    df.to_csv(
+        output_path,
+        index=False
+    )
+
+    print(
+        f"Saved {len(df)} rows for {symbol}: "
+        f"{output_path}"
+    )
 
     return df
 
 
-# ----------------------------------
-# 4. FETCH LATEST STOCK QUOTE
-# ----------------------------------
+# --------------------------------------------------
+# US LATEST QUOTE
+# --------------------------------------------------
 
 def fetch_latest_quote(symbol):
+    """Fetch latest available quote for a US stock."""
 
-    print(f"\nFetching latest quote for {symbol}...")
+    symbol = symbol.upper()
 
-    result = make_request(
+    data = make_request(
         "quote",
         {"symbol": symbol}
     )
 
-    quote = {
+    return {
         "symbol": symbol,
-        "name": result.get("name"),
-        "exchange": result.get("exchange"),
-        "price": result.get("close"),
-        "previous_close": result.get("previous_close"),
-        "change": result.get("change"),
-        "percent_change": result.get("percent_change"),
-        "timestamp": result.get("datetime")
+        "name": data.get("name"),
+        "exchange": data.get("exchange"),
+        "price": pd.to_numeric(
+            data.get("close"),
+            errors="coerce"
+        ),
+        "previous_close": pd.to_numeric(
+            data.get("previous_close"),
+            errors="coerce"
+        ),
+        "change": pd.to_numeric(
+            data.get("change"),
+            errors="coerce"
+        ),
+        "percent_change": pd.to_numeric(
+            data.get("percent_change"),
+            errors="coerce"
+        ),
+        "timestamp": data.get("datetime")
     }
 
-    return quote
 
-
-# ----------------------------------
-# 5. FETCH ALL FIVE STOCKS
-# ----------------------------------
+# --------------------------------------------------
+# FETCH MULTIPLE US STOCKS
+# --------------------------------------------------
 
 def fetch_multiple_stocks(
-    symbols=STOCKS,
+    symbols=None,
     years=HISTORY_YEARS
 ):
+    """Fetch history and latest quotes for US stocks."""
 
-    stock_data = {}
-    latest_quotes = []
+    symbols = symbols or US_STOCKS
+
+    quotes = []
 
     for index, symbol in enumerate(symbols):
 
-        print("\n" + "=" * 45)
-        print(f"PROCESSING {symbol}")
-        print("=" * 45)
+        print(
+            f"\nProcessing {index + 1}/{len(symbols)}: {symbol}"
+        )
+
+        fetch_historical_data(
+            symbol,
+            years
+        )
 
         try:
-
-            # Historical prices
-            history = fetch_historical_data(
-                symbol,
-                years
-            )
-
-            stock_data[symbol] = history
-
-        except Exception as error:
-
-            print(
-                f"Historical data failed for {symbol}: {error}"
-            )
-
-        time.sleep(REQUEST_DELAY)
-
-        try:
-
-            # Latest quote
             quote = fetch_latest_quote(symbol)
-
-            latest_quotes.append(quote)
+            quotes.append(quote)
 
             print(
                 f"Latest available price: {quote['price']}"
             )
 
         except Exception as error:
-
             print(
-                f"Quote retrieval failed for {symbol}: {error}"
+                f"Quote unavailable for {symbol}: {error}"
             )
 
         if index < len(symbols) - 1:
             time.sleep(REQUEST_DELAY)
 
-    # Save latest quotes.
-    if latest_quotes:
+    if quotes:
 
-        quotes_df = pd.DataFrame(latest_quotes)
+        quote_df = pd.DataFrame(quotes)
 
-        quotes_path = DATA_FOLDER / "latest_quotes.csv"
+        quote_df["timestamp"] = pd.to_datetime(
+            quote_df["timestamp"],
+            errors="coerce"
+        )
 
-        quotes_df.to_csv(
-            quotes_path,
+        quote_df.to_csv(
+            DATA_FOLDER / "latest_quotes.csv",
             index=False
         )
 
-        print("\nLatest quotes saved:", quotes_path)
+        print("\nUS latest quotes saved.")
 
-    return stock_data, latest_quotes
+    return quotes
 
 
-# ----------------------------------
-# 6. MAIN PROGRAM
-# ----------------------------------
+# --------------------------------------------------
+# PSX HISTORICAL DATA IMPORT
+# --------------------------------------------------
+
+def import_psx_csv(
+    source_path,
+    symbol
+):
+    """
+    Import historical PSX prices from a CSV file.
+
+    Expected columns:
+    date/datetime and close/Close.
+
+    The source CSV should contain genuine PSX price history.
+    """
+
+    symbol = symbol.upper()
+
+    source_path = Path(source_path)
+
+    if not source_path.exists():
+        raise FileNotFoundError(
+            f"PSX source file not found: {source_path}"
+        )
+
+    df = pd.read_csv(source_path)
+
+    date_col = (
+        "datetime"
+        if "datetime" in df.columns
+        else "date"
+        if "date" in df.columns
+        else None
+    )
+
+    close_col = (
+        "close"
+        if "close" in df.columns
+        else "Close"
+        if "Close" in df.columns
+        else None
+    )
+
+    if not date_col or not close_col:
+        raise ValueError(
+            "PSX CSV must contain date/datetime and close/Close columns."
+        )
+
+    df = df.rename(
+        columns={
+            date_col: "datetime",
+            close_col: "close"
+        }
+    )
+
+    df["datetime"] = pd.to_datetime(
+        df["datetime"],
+        errors="coerce"
+    )
+
+    df["close"] = pd.to_numeric(
+        df["close"],
+        errors="coerce"
+    )
+
+    df = df.dropna(
+        subset=["datetime", "close"]
+    )
+
+    df = df[df["close"] > 0]
+
+    df = df.drop_duplicates(
+        subset=["datetime"],
+        keep="last"
+    )
+
+    df = df.sort_values("datetime")
+
+    if df.empty:
+        raise ValueError(
+            f"No valid historical prices found for {symbol}."
+        )
+
+    output_path = (
+        PSX_DATA_FOLDER / f"historical_{symbol}.csv"
+    )
+
+    df.to_csv(
+        output_path,
+        index=False
+    )
+
+    print(
+        f"Imported {len(df)} PSX observations for {symbol}."
+    )
+
+    print(
+        f"Saved to: {output_path}"
+    )
+
+    return df
+
+
+# --------------------------------------------------
+# YAHOO FINANCE PSX HISTORY AND QUOTES
+# --------------------------------------------------
+
+def fetch_psx_market(symbols=None, years=HISTORY_YEARS):
+    """Refresh the selected PSX history files and the latest quote snapshot."""
+    symbols = tuple(symbols or get_psx_symbols())
+    if len(symbols) < 2:
+        raise ValueError("Configure at least two PSX symbols for portfolio analysis.")
+    PSX_DATA_FOLDER.mkdir(parents=True, exist_ok=True)
+    for index, symbol in enumerate(symbols):
+        symbol = symbol.upper()
+        print(f"\nFetching PSX history {index + 1}/{len(symbols)}: {symbol}")
+        history = fetch_psx_history(symbol, years=years)
+        history.to_csv(PSX_DATA_FOLDER / f"historical_{symbol}.csv", index=False)
+        print(f"Saved {len(history):,} daily rows for {symbol}.")
+
+    quotes = fetch_psx_quotes(symbols)
+    quotes.to_csv(PSX_DATA_FOLDER / "latest_quotes.csv", index=False)
+    missing = quotes.attrs.get("missing_symbols", [])
+    if missing:
+        print("No quote returned for:", ", ".join(missing))
+    print(f"PSX quotes saved to {PSX_DATA_FOLDER / 'latest_quotes.csv'}")
+    return quotes
+
+
+# --------------------------------------------------
+# MAIN
+# --------------------------------------------------
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Fetch isolated US or PSX market data for OptiFolio.")
+    parser.add_argument("--market", choices=("US", "PSX"), default="US")
+    parser.add_argument("--years", type=int, default=HISTORY_YEARS)
+    args = parser.parse_args()
 
-    print("\n")
-    print("=" * 50)
-    print("          OPTIFOLIO DATA FETCHER")
-    print("=" * 50)
-
-    print("\nHistorical period:", HISTORY_YEARS, "years")
-    print("Stocks:", ", ".join(STOCKS))
-
+    print("OptiFolio Data Fetcher")
+    print("----------------------")
     try:
-
-        stock_data, latest_quotes = fetch_multiple_stocks()
-
-        print("\n")
-        print("=" * 50)
-        print("             FINAL SUMMARY")
-        print("=" * 50)
-
-        for symbol, df in stock_data.items():
-
-            print(
-                f"{symbol}: {len(df)} historical records"
-            )
-
-        print(
-            "\nSuccessful historical downloads:",
-            len(stock_data)
-        )
-
-        print(
-            "Successful latest quotes:",
-            len(latest_quotes)
-        )
-
-        print("\nOptiFolio data retrieval completed!")
-
+        if args.market == "US":
+            fetch_multiple_stocks(US_STOCKS, args.years)
+        else:
+            print("PSX symbols:", ", ".join(get_psx_symbols() or DEFAULT_PSX_STOCKS))
+            fetch_psx_market(years=args.years)
     except Exception as error:
-
-        print("\nPROGRAM ERROR:", error)
+        raise SystemExit(f"Data fetch failed: {error}") from error

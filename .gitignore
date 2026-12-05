@@ -6,3 +6,5 @@ __pycache__/
 test_api.py
 stitch_export/
 stitch_optifolio_portfolio_optimizer/
+backup-before-dual-market-*/
+.streamlit/secrets.toml

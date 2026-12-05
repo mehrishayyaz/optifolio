@@ -1,215 +1,301 @@
 
-import pandas as pd
-import numpy as np
+"""OptiFolio mean-variance analysis for isolated US and PSX datasets."""
+
+import argparse
+import os
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
 from scipy.optimize import minimize
+from psx_provider import get_psx_symbols
 
-# ==========================================
-# 1. CONFIGURATION
-# ==========================================
 
-DATA_DIR = Path("data")
-OUTPUT_DIR = Path("data")
-
+BASE_DIR = Path(__file__).resolve().parent
+TRADING_DAYS = 252
+RISK_FREE_RATE = 0.0
+MARKET = "US"
+DATA_DIR = BASE_DIR / "data"
+OUTPUT_DIR = DATA_DIR
 STOCKS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
 
-TRADING_DAYS = 252
-RISK_FREE_RATE = 0.0  # Academic placeholder; annual rate
 
+def configure_market(market="US", data_root=None):
+    """Configure isolated market-specific data and output folders."""
+    global MARKET, DATA_DIR, OUTPUT_DIR, STOCKS
 
-# ==========================================
-# 2. LOAD HISTORICAL PRICE DATA
-# ==========================================
+    MARKET = str(market).upper()
+
+    if MARKET not in {"US", "PSX"}:
+        raise ValueError("Market must be US or PSX.")
+
+    root = Path(data_root) if data_root else BASE_DIR / "data"
+
+    DATA_DIR = root if MARKET == "US" else root / "psx"
+    OUTPUT_DIR = DATA_DIR
+
+    if MARKET == "PSX":
+        STOCKS = list(get_psx_symbols())
+    else:
+        STOCKS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
+
+    return DATA_DIR
+
 
 def load_price_data():
+    """Load common dated closing prices for the selected market."""
     prices = {}
 
+    if not STOCKS:
+        raise ValueError(
+            f"No {MARKET} stocks configured. Add historical CSV files first."
+        )
+
     for stock in STOCKS:
-        file_path = DATA_DIR / f"historical_{stock}.csv"
+        path = DATA_DIR / f"historical_{stock}.csv"
 
-        if not file_path.exists():
-            raise FileNotFoundError(f"Missing file: {file_path}")
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Missing {MARKET} price history: {path}"
+            )
 
-        df = pd.read_csv(file_path)
-        df["datetime"] = pd.to_datetime(df["datetime"])
-        df = df.set_index("datetime")
+        df = pd.read_csv(path)
 
-        prices[stock] = df["close"]
+        date_col = (
+            "datetime"
+            if "datetime" in df.columns
+            else "date"
+            if "date" in df.columns
+            else df.columns[0]
+        )
 
-    price_data = pd.concat(prices, axis=1, join="inner")
-    price_data = price_data.sort_index().dropna()
+        close_col = (
+            "close"
+            if "close" in df.columns
+            else "Close"
+            if "Close" in df.columns
+            else None
+        )
 
-    return price_data
+        if close_col is None:
+            raise ValueError(
+                f"{path} must contain a 'close' or 'Close' column."
+            )
 
+        df[date_col] = pd.to_datetime(
+            df[date_col], errors="coerce"
+        )
 
-# ==========================================
-# 3. CALCULATE RETURNS AND RISK
-# ==========================================
+        df[close_col] = pd.to_numeric(
+            df[close_col], errors="coerce"
+        )
+
+        df = df.dropna(subset=[date_col, close_col])
+        df = df[df[close_col] > 0]
+
+        series = (
+            df.groupby(date_col)[close_col]
+            .last()
+            .sort_index()
+        )
+
+        prices[stock] = series
+
+    result = pd.concat(prices, axis=1, join="inner")
+    result = result.sort_index().dropna()
+
+    if result.shape[0] < 3:
+        raise ValueError(
+            "At least three common dated price observations are required."
+        )
+
+    if result.shape[1] < 2:
+        raise ValueError(
+            "At least two assets are required for portfolio optimization."
+        )
+
+    return result
+
 
 def calculate_daily_returns(prices):
     return prices.pct_change().dropna()
 
 
-def calculate_annual_returns(daily_returns):
-    return daily_returns.mean() * TRADING_DAYS
+def calculate_annual_returns(returns):
+    return returns.mean() * TRADING_DAYS
+
+
+def calculate_volatility(returns):
+    return returns.std() * np.sqrt(TRADING_DAYS)
+
+
+def calculate_covariance(returns):
+    return returns.cov() * TRADING_DAYS
+
+
+def calculate_correlation(returns):
+    return returns.corr()
+
+
+def calculate_cumulative_returns(returns):
+    return (1 + returns).cumprod()
 
 
 def calculate_cagr(prices):
-    years = (prices.index[-1] - prices.index[0]).days / 365.25
+    years = max(
+        (prices.index[-1] - prices.index[0]).days / 365.25,
+        1 / TRADING_DAYS
+    )
+
     return (prices.iloc[-1] / prices.iloc[0]) ** (1 / years) - 1
 
 
-def calculate_volatility(daily_returns):
-    return daily_returns.std() * np.sqrt(TRADING_DAYS)
-
-
-def calculate_covariance(daily_returns):
-    return daily_returns.cov() * TRADING_DAYS
-
-
-def calculate_correlation(daily_returns):
-    return daily_returns.corr()
-
-
-def calculate_cumulative_returns(daily_returns):
-    return (1 + daily_returns).cumprod()
-
-
-# ==========================================
-# 4. STOCK SUMMARY
-# ==========================================
-
-def create_summary(prices, daily_returns):
+def create_summary(prices, returns):
     summary = pd.DataFrame({
-        "Annual Return": calculate_annual_returns(daily_returns),
+        "Annual Return": calculate_annual_returns(returns),
         "CAGR": calculate_cagr(prices),
-        "Annual Volatility": calculate_volatility(daily_returns)
+        "Annual Volatility": calculate_volatility(returns),
     })
 
     summary["Return to Volatility"] = (
-        summary["Annual Return"] / summary["Annual Volatility"]
+        summary["Annual Return"]
+        / summary["Annual Volatility"].replace(0, np.nan)
     )
 
     return summary
 
 
-# ==========================================
-# 5. PORTFOLIO METRICS
-# ==========================================
-
 def portfolio_metrics(weights, expected_returns, covariance):
-    portfolio_return = np.dot(weights, expected_returns)
-    portfolio_variance = np.dot(
-        weights.T, np.dot(covariance, weights)
+    """Calculate annualized return, volatility and Sharpe ratio."""
+
+    weights = np.asarray(weights, dtype=float)
+    expected_returns = np.asarray(expected_returns, dtype=float)
+    covariance = np.asarray(covariance, dtype=float)
+
+    portfolio_return = float(
+        np.dot(weights, expected_returns)
     )
-    portfolio_volatility = np.sqrt(portfolio_variance)
+
+    variance = float(
+        weights.T @ covariance @ weights
+    )
+
+    portfolio_volatility = float(
+        np.sqrt(max(variance, 0))
+    )
 
     sharpe_ratio = (
         (portfolio_return - RISK_FREE_RATE) / portfolio_volatility
-        if portfolio_volatility > 0 else 0
+        if portfolio_volatility > 0
+        else 0.0
     )
 
     return portfolio_return, portfolio_volatility, sharpe_ratio
 
 
-# ==========================================
-# 6. OPTIMIZATION CONSTRAINTS
-# ==========================================
-
-def get_bounds(number_of_stocks):
-    return tuple((0, 1) for _ in range(number_of_stocks))
+def get_bounds(n):
+    return tuple((0, 1) for _ in range(n))
 
 
 def get_constraints():
-    return {"type": "eq", "fun": lambda weights: np.sum(weights) - 1}
+    return {
+        "type": "eq",
+        "fun": lambda weights: np.sum(weights) - 1
+    }
 
 
-def get_initial_weights(number_of_stocks):
-    return np.array([1 / number_of_stocks] * number_of_stocks)
+def get_initial_weights(n):
+    return np.full(n, 1 / n)
 
 
-# ==========================================
-# 7. MINIMUM VOLATILITY PORTFOLIO
-# ==========================================
+def _optimize(
+    objective,
+    expected_returns,
+    covariance,
+    extra_constraints=()
+):
+    n = len(expected_returns)
 
-def optimize_minimum_volatility(expected_returns, covariance):
-    number_of_stocks = len(expected_returns)
-
-    def objective(weights):
-        return portfolio_metrics(
-            weights, expected_returns, covariance
-        )[1]
-
-    result = minimize(
-        objective,
-        get_initial_weights(number_of_stocks),
-        method="SLSQP",
-        bounds=get_bounds(number_of_stocks),
-        constraints=get_constraints()
-    )
-
-    if not result.success:
-        raise RuntimeError(result.message)
-
-    return result.x
-
-
-# ==========================================
-# 8. MAXIMUM SHARPE PORTFOLIO
-# ==========================================
-
-def optimize_maximum_sharpe(expected_returns, covariance):
-    number_of_stocks = len(expected_returns)
-
-    def objective(weights):
-        return -portfolio_metrics(
-            weights, expected_returns, covariance
-        )[2]
+    if n < 2:
+        raise ValueError("At least two assets are needed.")
 
     result = minimize(
         objective,
-        get_initial_weights(number_of_stocks),
+        get_initial_weights(n),
         method="SLSQP",
-        bounds=get_bounds(number_of_stocks),
-        constraints=get_constraints()
+        bounds=get_bounds(n),
+        constraints=[
+            get_constraints(),
+            *extra_constraints
+        ],
+        options={"maxiter": 2000, "ftol": 1e-10}
     )
 
     if not result.success:
-        raise RuntimeError(result.message)
+        raise RuntimeError(
+            f"Portfolio optimization failed: {result.message}"
+        )
 
-    return result.x
+    weights = np.clip(result.x, 0, 1)
+
+    total = weights.sum()
+
+    if total <= 0:
+        raise RuntimeError("Optimizer returned invalid weights.")
+
+    return weights / total
 
 
-# ==========================================
-# 9. EQUAL-WEIGHT PORTFOLIO
-# ==========================================
+def optimize_minimum_volatility(
+    expected_returns,
+    covariance
+):
+    return _optimize(
+        lambda weights: portfolio_metrics(
+            weights, expected_returns, covariance
+        )[1],
+        expected_returns,
+        covariance
+    )
 
-def equal_weight_portfolio(number_of_stocks):
-    return get_initial_weights(number_of_stocks)
+
+def optimize_maximum_sharpe(
+    expected_returns,
+    covariance
+):
+    return _optimize(
+        lambda weights: -portfolio_metrics(
+            weights, expected_returns, covariance
+        )[2],
+        expected_returns,
+        covariance
+    )
 
 
-# ==========================================
-# 10. EFFICIENT FRONTIER
-# ==========================================
+def equal_weight_portfolio(n):
+    return get_initial_weights(n)
 
-def calculate_efficient_frontier(expected_returns, covariance):
-    number_of_stocks = len(expected_returns)
 
-    min_return = float(np.min(expected_returns))
-    max_return = float(np.max(expected_returns))
+def calculate_efficient_frontier(
+    expected_returns,
+    covariance
+):
+    """Calculate feasible risk-return combinations."""
 
-    target_returns = np.linspace(min_return, max_return, 30)
-    frontier = []
+    rows = []
 
-    for target in target_returns:
+    minimum_return = float(np.min(expected_returns))
+    maximum_return = float(np.max(expected_returns))
 
-        def objective(weights):
-            return portfolio_metrics(
-                weights, expected_returns, covariance
-            )[1]
+    targets = np.linspace(
+        minimum_return,
+        maximum_return,
+        30
+    )
+
+    for target in targets:
 
         constraints = [
-            get_constraints(),
             {
                 "type": "eq",
                 "fun": lambda weights, target=target:
@@ -217,58 +303,67 @@ def calculate_efficient_frontier(expected_returns, covariance):
             }
         ]
 
-        result = minimize(
-            objective,
-            get_initial_weights(number_of_stocks),
-            method="SLSQP",
-            bounds=get_bounds(number_of_stocks),
-            constraints=constraints
-        )
-
-        if result.success:
-            portfolio_return, portfolio_volatility, sharpe = (
-                portfolio_metrics(result.x, expected_returns, covariance)
+        try:
+            weights = _optimize(
+                lambda x: portfolio_metrics(
+                    x, expected_returns, covariance
+                )[1],
+                expected_returns,
+                covariance,
+                constraints
             )
 
-            frontier.append({
-                "Expected Return": portfolio_return,
-                "Volatility": portfolio_volatility,
+            ret, vol, sharpe = portfolio_metrics(
+                weights, expected_returns, covariance
+            )
+
+            rows.append({
+                "Expected Return": ret,
+                "Volatility": vol,
                 "Sharpe Ratio": sharpe
             })
 
-    return pd.DataFrame(frontier)
+        except (RuntimeError, ValueError):
+            continue
 
+    return pd.DataFrame(rows)
 
-# ==========================================
-# 11. PORTFOLIO COMPARISON
-# ==========================================
 
 def create_portfolio_comparison(
-    expected_returns, covariance, min_vol_weights, max_sharpe_weights
+    expected_returns,
+    covariance,
+    min_vol_weights,
+    max_sharpe_weights
 ):
-    number_of_stocks = len(expected_returns)
+    n = len(expected_returns)
 
     portfolios = {
-        "Equal Weight": equal_weight_portfolio(number_of_stocks),
+        "Equal Weight": equal_weight_portfolio(n),
         "Minimum Volatility": min_vol_weights,
         "Maximum Sharpe": max_sharpe_weights
     }
 
-    rows = []
+    comparison_rows = []
 
     for name, weights in portfolios.items():
-        portfolio_return, volatility, sharpe = portfolio_metrics(
-            weights, expected_returns, covariance
+
+        ret, vol, sharpe = portfolio_metrics(
+            weights,
+            expected_returns,
+            covariance
         )
 
-        rows.append({
+        comparison_rows.append({
             "Portfolio": name,
-            "Expected Return": portfolio_return,
-            "Volatility": volatility,
+            "Expected Return": ret,
+            "Volatility": vol,
             "Sharpe Ratio": sharpe
         })
 
-    comparison = pd.DataFrame(rows).set_index("Portfolio")
+    comparison = (
+        pd.DataFrame(comparison_rows)
+        .set_index("Portfolio")
+    )
 
     allocations = pd.DataFrame(
         portfolios,
@@ -278,93 +373,288 @@ def create_portfolio_comparison(
     return comparison, allocations
 
 
-# ==========================================
-# 12. MAIN PROGRAM
-# ==========================================
+def risk_attribution(allocations, covariance):
+    """
+    Euler risk decomposition.
 
-def main():
-    print("\n" + "=" * 55)
-    print("             OPTIFOLIO PORTFOLIO ANALYSIS")
-    print("=" * 55)
+    Individual asset risk contributions add up to
+    total portfolio volatility.
+    """
 
-    OUTPUT_DIR.mkdir(exist_ok=True)
+    rows = []
 
-    print("\n1. Loading historical stock prices...")
-    prices = load_price_data()
+    covariance_array = covariance.loc[
+        allocations.index,
+        allocations.index
+    ].to_numpy(dtype=float)
 
-    print("Common historical period:")
-    print(prices.index.min().date(), "to", prices.index.max().date())
-    print("Number of observations:", len(prices))
+    for strategy in allocations.columns:
 
-    print("\n2. Calculating daily returns...")
-    daily_returns = calculate_daily_returns(prices)
+        weights = allocations[strategy].to_numpy(
+            dtype=float
+        )
 
-    expected_returns = calculate_annual_returns(daily_returns)
-    covariance = calculate_covariance(daily_returns)
+        variance = float(
+            weights @ covariance_array @ weights
+        )
 
-    print("\n3. Creating stock summary...")
-    summary = create_summary(prices, daily_returns)
-    print(summary.round(4))
+        volatility = float(
+            np.sqrt(max(variance, 0))
+        )
 
-    print("\n4. Calculating covariance and correlation...")
-    print("\nCovariance Matrix:")
-    print(covariance.round(4))
+        marginal_risk = covariance_array @ weights
 
-    correlation = calculate_correlation(daily_returns)
-    print("\nCorrelation Matrix:")
-    print(correlation.round(3))
+        if volatility > 0:
+            contributions = (
+                weights * marginal_risk / volatility
+            )
+        else:
+            contributions = np.zeros_like(weights)
 
-    print("\n5. Optimizing minimum volatility portfolio...")
-    min_vol_weights = optimize_minimum_volatility(
-        expected_returns, covariance
+        if variance > 0:
+            risk_shares = (
+                weights * marginal_risk / variance
+            )
+        else:
+            risk_shares = np.zeros_like(weights)
+
+        for ticker, weight, contribution, share in zip(
+            allocations.index,
+            weights,
+            contributions,
+            risk_shares
+        ):
+            rows.append({
+                "Strategy": strategy,
+                "Asset": ticker,
+                "Weight": weight,
+                "Risk Contribution": contribution,
+                "Risk Share": share,
+                "Portfolio Volatility": volatility
+            })
+
+    return pd.DataFrame(rows)
+
+
+def analyze_price_data(prices):
+    """Calculate all display-ready portfolio analysis outputs."""
+
+    prices = prices.copy()
+
+    prices.index = pd.to_datetime(
+        prices.index, errors="coerce"
     )
 
-    print("\n6. Optimizing maximum Sharpe portfolio...")
-    max_sharpe_weights = optimize_maximum_sharpe(
-        expected_returns, covariance
+    prices = prices.apply(
+        pd.to_numeric, errors="coerce"
     )
 
-    print("\n7. Comparing portfolios...")
+    prices = prices[
+        ~prices.index.isna()
+    ]
+
+    prices = prices.groupby(level=0).last()
+    prices = prices.sort_index()
+    prices = prices.dropna(axis=1, how="all")
+    prices = prices.dropna()
+
+    if (prices <= 0).any().any():
+        raise ValueError(
+            "Closing prices must be positive."
+        )
+
+    if prices.shape[0] < 3 or prices.shape[1] < 2:
+        raise ValueError(
+            "Need at least two assets and three complete price observations."
+        )
+
+    returns = calculate_daily_returns(prices)
+
+    expected_returns = calculate_annual_returns(
+        returns
+    )
+
+    covariance = calculate_covariance(
+        returns
+    )
+
+    minimum_weights = optimize_minimum_volatility(
+        expected_returns,
+        covariance
+    )
+
+    maximum_sharpe_weights = optimize_maximum_sharpe(
+        expected_returns,
+        covariance
+    )
+
     comparison, allocations = create_portfolio_comparison(
         expected_returns,
         covariance,
-        min_vol_weights,
-        max_sharpe_weights
+        minimum_weights,
+        maximum_sharpe_weights
     )
 
-    print("\nPORTFOLIO COMPARISON")
-    print(comparison.round(4))
-
-    print("\nPORTFOLIO ALLOCATIONS")
-    print((allocations * 100).round(2))
-
-    print("\n8. Calculating efficient frontier...")
-    efficient_frontier = calculate_efficient_frontier(
-        expected_returns, covariance
+    attribution = risk_attribution(
+        allocations,
+        covariance
     )
 
-    print("\nEFFICIENT FRONTIER")
-    print(efficient_frontier.head(10).round(4))
-    print("Successful frontier portfolios:", len(efficient_frontier))
+    return {
+        "prices": prices,
+        "returns": returns,
+        "summary": create_summary(prices, returns),
+        "comparison": comparison,
+        "allocations": allocations * 100,
+        "cumulative": calculate_cumulative_returns(returns),
+        "correlation": calculate_correlation(returns),
+        "covariance": covariance,
+        "frontier": calculate_efficient_frontier(
+            expected_returns,
+            covariance
+        ),
+        "risk_attribution": attribution
+    }
 
-    print("\n9. Saving output files...")
 
-    daily_returns.to_csv(OUTPUT_DIR / "daily_returns.csv")
-    summary.to_csv(OUTPUT_DIR / "stock_summary.csv")
-    covariance.to_csv(OUTPUT_DIR / "covariance_matrix.csv")
-    correlation.to_csv(OUTPUT_DIR / "correlation_matrix.csv")
-    calculate_cumulative_returns(daily_returns).to_csv(
-        OUTPUT_DIR / "cumulative_returns.csv"
+def walk_forward_backtest(returns, strategy, training_days=756, rebalance_days=63):
+    """Run a quarterly walk-forward simulation using only past returns.
+
+    At each rebalance, weights are estimated from the preceding training window,
+    then held with natural daily drift until the next rebalance. The test window
+    never contributes to its own weight estimates.
+    """
+    returns = returns.copy().apply(pd.to_numeric, errors="coerce")
+    returns = returns.replace([np.inf, -np.inf], np.nan).dropna().sort_index()
+    if training_days < 60 or rebalance_days < 1:
+        raise ValueError("Training must cover at least 60 sessions and rebalancing must be positive.")
+    if len(returns) <= training_days:
+        raise ValueError(
+            f"Walk-forward backtesting needs more than {training_days} return rows; "
+            f"this market has {len(returns)}."
+        )
+    if strategy not in {"Equal Weight", "Minimum Volatility", "Maximum Sharpe"}:
+        raise ValueError(f"Unsupported backtest strategy: {strategy}")
+
+    values = []
+    dates = []
+    for test_start in range(training_days, len(returns), rebalance_days):
+        training = returns.iloc[test_start - training_days:test_start]
+        expected = calculate_annual_returns(training)
+        covariance = calculate_covariance(training)
+        if strategy == "Equal Weight":
+            weights = equal_weight_portfolio(returns.shape[1])
+        elif strategy == "Minimum Volatility":
+            weights = optimize_minimum_volatility(expected, covariance)
+        else:
+            weights = optimize_maximum_sharpe(expected, covariance)
+
+        test_end = min(test_start + rebalance_days, len(returns))
+        current_weights = np.asarray(weights, dtype=float)
+        for position in range(test_start, test_end):
+            asset_returns = returns.iloc[position].to_numpy(dtype=float)
+            portfolio_return = float(current_weights @ asset_returns)
+            if portfolio_return <= -1:
+                raise ValueError("Backtest portfolio value became non-positive.")
+            dates.append(returns.index[position])
+            values.append(portfolio_return)
+            denominator = 1 + portfolio_return
+            current_weights = current_weights * (1 + asset_returns) / denominator
+
+    strategy_returns = pd.Series(values, index=pd.DatetimeIndex(dates), name="Strategy")
+    equity = (1 + strategy_returns).cumprod()
+    elapsed_years = max((equity.index[-1] - equity.index[0]).days / 365.25, 1 / TRADING_DAYS)
+    annual_volatility = float(strategy_returns.std(ddof=1) * np.sqrt(TRADING_DAYS))
+    annual_return = float(equity.iloc[-1] ** (1 / elapsed_years) - 1)
+    sharpe = float((strategy_returns.mean() * TRADING_DAYS - RISK_FREE_RATE) / annual_volatility) if annual_volatility > 0 else 0.0
+    peaks = np.maximum.accumulate(np.r_[1.0, equity.to_numpy()])[1:]
+    drawdown = pd.Series(equity.to_numpy() / peaks - 1, index=equity.index, name="Drawdown")
+    return {
+        "returns": strategy_returns,
+        "equity": equity.rename("Portfolio Value"),
+        "drawdown": drawdown,
+        "metrics": {
+            "CAGR": annual_return,
+            "Annualized Volatility": annual_volatility,
+            "Sharpe Ratio": sharpe,
+            "Maximum Drawdown": float(drawdown.min()),
+            "Observations": len(strategy_returns),
+            "Start Date": strategy_returns.index[0],
+            "End Date": strategy_returns.index[-1],
+        },
+    }
+
+
+def main(market="US"):
+    """Run analysis and save outputs for the selected market."""
+
+    configure_market(market)
+
+    OUTPUT_DIR.mkdir(
+        parents=True,
+        exist_ok=True
     )
-    comparison.to_csv(OUTPUT_DIR / "portfolio_comparison.csv")
-    (allocations * 100).to_csv(OUTPUT_DIR / "portfolio_allocations.csv")
-    efficient_frontier.to_csv(
-        OUTPUT_DIR / "efficient_frontier.csv", index=False
+
+    currency = "USD" if MARKET == "US" else "PKR"
+
+    print(
+        f"\nOptiFolio {MARKET} Analysis ({currency})"
     )
 
-    print("All output files saved successfully.")
-    print("\nOPTIFOLIO ANALYSIS COMPLETED!")
+    prices = load_price_data()
+
+    results = analyze_price_data(prices)
+
+    output_files = [
+        ("returns", "daily_returns.csv"),
+        ("summary", "stock_summary.csv"),
+        ("covariance", "covariance_matrix.csv"),
+        ("correlation", "correlation_matrix.csv"),
+        ("cumulative", "cumulative_returns.csv"),
+        ("comparison", "portfolio_comparison.csv"),
+        ("allocations", "portfolio_allocations.csv"),
+        ("frontier", "efficient_frontier.csv"),
+        ("risk_attribution", "risk_attribution.csv")
+    ]
+
+    for key, filename in output_files:
+
+        results[key].to_csv(
+            OUTPUT_DIR / filename,
+            index=key not in {
+                "frontier",
+                "risk_attribution"
+            }
+        )
+
+    print(
+        f"\nSaved {len(prices)} dated observations "
+        f"for {len(prices.columns)} {MARKET} assets."
+    )
+
+    print(f"Output folder: {OUTPUT_DIR}")
+
+    print("\nPortfolio Comparison:")
+    print(results["comparison"].round(4))
+
+    print("\nRisk Attribution:")
+    print(results["risk_attribution"].round(4))
+
+    return results
 
 
 if __name__ == "__main__":
-    main()
+
+    parser = argparse.ArgumentParser(
+        description="OptiFolio market portfolio analysis"
+    )
+
+    parser.add_argument(
+        "--market",
+        choices=["US", "PSX"],
+        default="US"
+    )
+
+    args = parser.parse_args()
+
+    main(args.market)
